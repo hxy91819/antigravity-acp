@@ -121,6 +121,7 @@ export function spawnAgy(
 }
 
 export async function detectSteerPlugin(binary: string): Promise<boolean> {
+	if (process.env.AGY_ACP_DISABLE_STEER === "1") return false;
 	try {
 		const proc = Bun.spawn([binary, "plugin", "list", "--json"], {
 			stdin: "ignore",

@@ -286,3 +286,5 @@ task/permission/error enrichment — is identical, so both drive a single
 bun run typecheck
 bun test
 ```
+
+Set `AGY_ACP_DISABLE_STEER=1` when a launcher has detected a broken hook installation. ACP then omits mid-turn steering until the next healthy launch.
