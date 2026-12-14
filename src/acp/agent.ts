@@ -6,6 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type {
 	AuthenticateResponse,
+	ForkSessionRequest,
 	CloseSessionResponse,
 	DeleteSessionResponse,
 	InitializeResponse,
@@ -25,6 +26,7 @@ import {
 	discoverModels,
 	runNonInteractivePrompt,
 } from "../agy/process";
+import { checkpointKey, forkConversation, forkLastStep, supportsTurnFork, turnCheckpoint } from "../agy/fork";
 import { formatUsageOutput } from "../agy/usage-format";
 import {
 	AUTH_METHOD_ID,
@@ -143,6 +145,9 @@ export class AgyAcpAgent {
 	async initialize(): Promise<InitializeResponse> {
 		const steerAvailable = await this.steerPluginReady;
 		this.adapter.setSteerAvailable(steerAvailable);
+		const version = this.config.binary && Bun.spawnSync(
+			[this.config.binary, "--version"], { timeout: 3000 },
+		).stdout.toString();
 		const response: InitializeResponse = {
 			protocolVersion: 1,
 			agentInfo: { name: "Antigravity", version: this.config.version },
@@ -153,6 +158,9 @@ export class AgyAcpAgent {
 				// below). `audio` stays unset: agy has no equivalent ingestion path yet.
 				promptCapabilities: { image: true, embeddedContext: true },
 				sessionCapabilities: {
+					...(version && supportsTurnFork(version)
+						? { fork: { _meta: { [checkpointKey]: true } } }
+						: {}),
 					list: {},
 					delete: {},
 					resume: {},
@@ -199,6 +207,26 @@ export class AgyAcpAgent {
 		const cwd = params.cwd || this.config.workingDir;
 		const additionalDirs = params.additionalDirectories ?? [];
 		const { sessionId, session } = this.sessions.create(cwd, additionalDirs);
+		this.activeClients.set(sessionId, client);
+		this.announceSession(client, sessionId, session);
+		return { sessionId, ...this.configResult(session) };
+	}
+
+	async forkSession(params: ForkSessionRequest, client: AcpClient) {
+		const source = await this.sessions.ensure(params.sessionId);
+		if (!source?.conversationId) throw RequestError.resourceNotFound(params.sessionId);
+		const cwd = params.cwd || source.cwd;
+		const conversationId = await forkConversation(
+			this.config.binary, cwd, source.conversationId, params._meta?.[checkpointKey],
+		);
+		const lastStepIdx = forkLastStep(this.config.conversationsDir, conversationId);
+		const { sessionId, session } = this.sessions.create(cwd, params.additionalDirectories ?? source.additionalDirs);
+		session.conversationId = conversationId;
+		session.lastStepIdx = lastStepIdx;
+		session.modelId = source.modelId;
+		session.permissionMode = source.permissionMode;
+		session.sandbox = source.sandbox;
+		await this.sessions.persist(sessionId, session);
 		this.activeClients.set(sessionId, client);
 		this.announceSession(client, sessionId, session);
 		return { sessionId, ...this.configResult(session) };
@@ -355,6 +383,7 @@ export class AgyAcpAgent {
 			return { stopReason: "end_turn" };
 		}
 
+		const previousStep = session.lastStepIdx;
 		const outcome = await this.adapter.runPrompt(
 			sessionId,
 			session,
@@ -384,7 +413,12 @@ export class AgyAcpAgent {
 		if (outcome.error)
 			throw RequestError.internalError(undefined, outcome.error);
 
-		return { stopReason: outcome.stopReason };
+		const point = outcome.stopReason === "end_turn" && outcome.conversationId && this.config.conversationsDir
+			? turnCheckpoint(this.config.conversationsDir, outcome.conversationId, previousStep, outcome.lastStepIdx)
+			: undefined;
+		return point
+			? { stopReason: outcome.stopReason, _meta: { [checkpointKey]: point } }
+			: { stopReason: outcome.stopReason };
 	}
 
 	cancel(params: { sessionId?: string }): void {
