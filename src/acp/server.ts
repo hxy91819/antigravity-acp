@@ -53,6 +53,9 @@ export function runAcp() {
 				new AcpClient(ctx.client),
 			),
 		)
+		.onRequest(methods.agent.session.fork, (ctx) =>
+			agentImpl.forkSession(ctx.params, new AcpClient(ctx.client)),
+		)
 		.onRequest(methods.agent.session.load, (ctx) =>
 			agentImpl.loadSession(
 				ctx.params as {

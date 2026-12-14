@@ -5,6 +5,15 @@ Google Antigravity's `agy` CLI, built on [Bun](https://bun.com). It lets any
 ACP-compatible editor drive `agy`: it spawns the CLI, streams its progress live,
 and replays conversation history on demand.
 
+## BB conversation forks
+
+With AGY 1.5.28 or later, the adapter advertises `session/fork` and
+`cursor-acp/checkpoint`. Completed prompts with an assistant message return
+the AGY step ID as a checkpoint. BB can fork at a saved turn or at the tip.
+The adapter calls native `agy acp` only when creating the fork, then continues
+the independent conversation through the existing CLI runner. This does not
+rewind workspace files or backfill checkpoints for older turns.
+
 ## ⚠️ Terms of Service risk
 
 Google's [Antigravity Terms of Service](https://antigravity.google/terms) state:
